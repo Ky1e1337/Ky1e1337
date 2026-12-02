@@ -37,26 +37,37 @@ jobs:
       # in README.md reads that file instead of calling Bilibili directly.
       - name: Refresh bilibili followers
         run: |
-          set -euo pipefail
-          MID=438640027
-          for attempt in 1 2 3; do
-            BODY=$(curl -sS --max-time 20 \
-              -H "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
-              -H "Referer: https://space.bilibili.com/${MID}" \
-              "https://api.bilibili.com/x/relation/stat?vmid=${MID}" || true)
-            COUNT=$(printf '%s' "$BODY" | python3 -c 'import sys,json
-try:
-    d=json.load(sys.stdin)
-    print(d["data"]["follower"] if d.get("code")==0 else "")
-except Exception:
-    print("")' 2>/dev/null || true)
-            if [ -n "$COUNT" ]; then
-              printf '{"followers": %s, "updated": "%s"}\n' "$COUNT" "$(date -u +%F)" > profile/bilibili.json
-              echo "bilibili followers: $COUNT"
-              break
-            fi
-            sleep 5
-          done
+          python3 - <<'PYEOF'
+          import json, urllib.request, datetime
+
+          MID = 438640027
+          req = urllib.request.Request(
+              f"https://api.bilibili.com/x/relation/stat?vmid={MID}",
+              headers={
+                  "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                "Chrome/131.0.0.0 Safari/537.36",
+                  "Referer": f"https://space.bilibili.com/{MID}",
+              },
+          )
+          try:
+              body = json.load(urllib.request.urlopen(req, timeout=20))
+          except Exception as error:
+              raise SystemExit(f"bilibili request failed: {error}")
+
+          if body.get("code") != 0:
+              raise SystemExit(f"bilibili returned {body.get('code')}: {body.get('message')}")
+
+          followers = body["data"]["follower"]
+          payload = {
+              "followers": followers,
+              "updated": datetime.date.today().isoformat(),
+          }
+          with open("profile/bilibili.json", "w") as out:
+              json.dump(payload, out)
+              out.write(chr(10))
+          print(f"bilibili followers: {followers}")
+          PYEOF
 
       - name: Commit cards
         run: |
