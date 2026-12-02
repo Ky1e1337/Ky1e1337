@@ -31,10 +31,37 @@ jobs:
           path: profile/top-langs.svg
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      # Bilibili has no public rate-limit-free endpoint that a third-party
+      # badge service can reach any more (substats returns 0 for every account),
+      # so the follower count is fetched here and published as JSON. The badge
+      # in README.md reads that file instead of calling Bilibili directly.
+      - name: Refresh bilibili followers
+        run: |
+          set -euo pipefail
+          MID=438640027
+          for attempt in 1 2 3; do
+            BODY=$(curl -sS --max-time 20 \
+              -H "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
+              -H "Referer: https://space.bilibili.com/${MID}" \
+              "https://api.bilibili.com/x/relation/stat?vmid=${MID}" || true)
+            COUNT=$(printf '%s' "$BODY" | python3 -c 'import sys,json
+try:
+    d=json.load(sys.stdin)
+    print(d["data"]["follower"] if d.get("code")==0 else "")
+except Exception:
+    print("")' 2>/dev/null || true)
+            if [ -n "$COUNT" ]; then
+              printf '{"followers": %s, "updated": "%s"}\n' "$COUNT" "$(date -u +%F)" > profile/bilibili.json
+              echo "bilibili followers: $COUNT"
+              break
+            fi
+            sleep 5
+          done
+
       - name: Commit cards
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add profile/*.svg
+          git add profile/*.svg profile/bilibili.json
           git commit -m "Update README cards" || exit 0
           git push
